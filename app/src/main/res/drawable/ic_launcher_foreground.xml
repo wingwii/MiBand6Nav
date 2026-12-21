@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Dây đeo Mi Band 6 trên & dưới -->
+    <path
+        android:fillColor="#202124"
+        android:pathData="M43,16h22v76h-22z" />
+
+    <!-- Thân đồng hồ Mi Band 6 bo tròn (viền ngoài xám bạc) -->
+    <path
+        android:fillColor="#BDC1C6"
+        android:pathData="M54,22c10.5,0 19,8.5 19,19v26c0,10.5 -8.5,19 -19,19s-19,-8.5 -19,-19V41C35,30.5 43.5,22 54,22z" />
+
+    <!-- Mặt kính OLED đen của Mi Band 6 -->
+    <path
+        android:fillColor="#0F1115"
+        android:pathData="M54,24.5c9.1,0 16.5,7.4 16.5,16.5v26c0,9.1 -7.4,16.5 -16.5,16.5s-16.5,-7.4 -16.5,-16.5V41C37.5,31.9 44.9,24.5 54,24.5z" />
+
+    <!-- Mũi tên chỉ đường rẽ phải (trắng sáng) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M46,66V51c0,-2.8 2.2,-5 5,-5h7v-4.5l7.5,6.5l-7.5,6.5V50h-7c-0.6,0 -1,0.4 -1,1v15H46z" />
+
+    <!-- Điểm ghim Google Maps màu xanh lá / đỏ góc dưới -->
+    <path
+        android:fillColor="#34A853"
+        android:pathData="M54,71m-3.5,0a3.5,3.5 0,1 1,7 0a3.5,3.5 0,1 1,-7 0" />
+</vector>
