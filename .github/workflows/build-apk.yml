@@ -1,4 +1,4 @@
-name: Build Android Debug APK
+name: Build MiBand6Nav APK
 
 on:
   push:
@@ -30,5 +30,5 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MapsTextBridge-debug
+          name: MiBand6Nav-debug
           path: app/build/outputs/apk/debug/app-debug.apk
