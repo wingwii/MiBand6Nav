@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MapsTextBridge"
+rootProject.name = "MiBand6Nav"
 include(":app")
