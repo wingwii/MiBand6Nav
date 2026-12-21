@@ -26,6 +26,11 @@ class MapsBridgeService : NotificationListenerService() {
         private val DISTANCE_PATTERN: Pattern = Pattern.compile(
             "(?i)(?:còn\\s*)?(\\d+(?:[.,]\\d+)?)\\s*(mét|met|m|km|ki-lô-mét|kilômét)\\b"
         )
+
+        // Bắt số lối ra: "lối ra thứ 2", "lối ra thứ ba", "lối ra số 1", "2nd exit", "3rd exit"
+        private val ROUNDABOUT_EXIT_PATTERN: Pattern = Pattern.compile(
+            "(?i)(?:lối ra(?:\\s*(?:thứ|số))?\\s*(nhất|đầu tiên|hai|nhì|ba|tư|bốn|năm|sáu|bảy|tám|\\d+)|(\\d+)(?:st|nd|rd|th)\\s*exit)"
+        )
     }
 
     private var hasNotifiedCurrentTurn: Boolean = false
@@ -44,7 +49,7 @@ class MapsBridgeService : NotificationListenerService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_TEST_NOTIFY) {
-            pushCompactNotification("↱ 150m", "Võ Văn Kiệt")
+            pushCompactNotification("↻3 120m", "Võ Văn Kiệt")
         }
         return START_STICKY
     }
@@ -93,9 +98,9 @@ class MapsBridgeService : NotificationListenerService() {
 
         if (distanceMeters < THRESHOLD_METERS && !hasNotifiedCurrentTurn) {
             hasNotifiedCurrentTurn = true
-            val arrow = detectArrowSymbol(rawText)
+            val directionToken = buildDirectionToken(rawText)
             val compactDist = "${distanceMeters.toInt()}m"
-            val compactTitle = "$arrow $compactDist"
+            val compactTitle = "$directionToken $compactDist"
             val compactBody = cleanInstruction.ifEmpty { "Chuyển hướng" }
 
             pushCompactNotification(compactTitle, compactBody)
@@ -116,11 +121,23 @@ class MapsBridgeService : NotificationListenerService() {
         }
     }
 
-    private fun detectArrowSymbol(input: String): String {
+    /**
+     * Tạo ký hiệu hướng rẽ; riêng bùng binh/vòng xoay sẽ kèm số lối ra (ví dụ: "↻3" hoặc "↻2")
+     */
+    private fun buildDirectionToken(input: String): String {
         val lower = input.lowercase()
+        val isRoundabout = lower.contains("vòng xoay") ||
+                lower.contains("bùng binh") ||
+                lower.contains("roundabout") ||
+                lower.contains("lối ra")
+
+        if (isRoundabout) {
+            val exitNum = parseRoundaboutExitNumber(lower)
+            return if (exitNum != null) "↻$exitNum" else "↻"
+        }
+
         return when {
             lower.contains("quay đầu") || lower.contains("u-turn") -> "↶"
-            lower.contains("vòng xoay") || lower.contains("bùng binh") || lower.contains("roundabout") -> "↻"
             lower.contains("chếch sang trái") || lower.contains("slight left") || lower.contains("giữ bên trái") -> "↖"
             lower.contains("chếch sang phải") || lower.contains("slight right") || lower.contains("giữ bên phải") -> "↗"
             lower.contains("rẽ trái") || lower.contains("ngoặt trái") || lower.contains("turn left") || lower.contains("bên trái") -> "↰"
@@ -130,10 +147,43 @@ class MapsBridgeService : NotificationListenerService() {
         }
     }
 
+    /**
+     * Trích xuất số thứ tự lối ra tại vòng xoay và chuẩn hóa về chữ số (1, 2, 3...)
+     */
+    private fun parseRoundaboutExitNumber(lowerInput: String): String? {
+        val matcher = ROUNDABOUT_EXIT_PATTERN.matcher(lowerInput)
+        if (!matcher.find()) return null
+
+        val rawToken = (matcher.group(1) ?: matcher.group(2))?.trim()?.lowercase() ?: return null
+        return when (rawToken) {
+            "nhất", "đầu tiên", "1" -> "1"
+            "hai", "nhì", "2" -> "2"
+            "ba", "3" -> "3"
+            "tư", "bốn", "4" -> "4"
+            "năm", "5" -> "5"
+            "sáu", "6" -> "6"
+            "bảy", "7" -> "7"
+            "tám", "8" -> "8"
+            else -> rawToken.toIntOrNull()?.toString()
+        }
+    }
+
+    /**
+     * Cắt bỏ cụm khoảng cách, cụm mô tả vòng xoay & lối ra để chỉ giữ lại tên đường đích
+     */
     private fun cleanActionText(input: String): String {
         var result = DISTANCE_PATTERN.matcher(input).replaceFirst("")
         result = result.replace(
             Regex("(?i)^[\\s\\-:,]*(nữa\\s*(thì)?\\s*(tới|đến)?|tới|đến|hãy|sau đó)[\\s\\-:,]*"),
+            ""
+        )
+        // Cắt bỏ cụm "vòng xoay / bùng binh, đi theo lối ra thứ X vào ..."
+        result = result.replace(
+            Regex("(?i)(?:vào\\s+)?(?:vòng xoay|bùng binh|roundabout)[\\s,.-]*"),
+            ""
+        )
+        result = result.replace(
+            Regex("(?i)(?:đi theo|chọn|theo)?\\s*(?:lối ra(?:\\s*(?:thứ|số))?\\s*(?:nhất|đầu tiên|hai|nhì|ba|tư|bốn|năm|sáu|bảy|tám|\\d+)|\\d+(?:st|nd|rd|th)\\s*exit)\\s*(?:vào|để vào|sang|về hướng)?\\s*"),
             ""
         )
         result = result.replace(
