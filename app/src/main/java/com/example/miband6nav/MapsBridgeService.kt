@@ -4,7 +4,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -13,6 +12,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import java.util.regex.Pattern
+import kotlin.math.ceil
 
 class MapsBridgeService : NotificationListenerService() {
 
@@ -23,6 +23,7 @@ class MapsBridgeService : NotificationListenerService() {
         const val ALERT_NOTIF_ID = 8899
         const val FG_NOTIF_ID = 8800
         const val THRESHOLD_METERS = 200.0
+        const val STEP_METERS = 50.0
 
         const val PREFS_NAME = "miband6nav_prefs"
         const val KEY_BRIDGE_ENABLED = "is_bridge_enabled"
@@ -55,7 +56,8 @@ class MapsBridgeService : NotificationListenerService() {
         }
     }
 
-    private var hasNotifiedCurrentTurn: Boolean = false
+    // Theo dõi mốc 50m đã báo gần nhất của ngã rẽ hiện tại (4: 151-200m, 3: 101-150m, 2: 51-100m, 1: 1-50m)
+    private var lastNotifiedBucket: Int = Int.MAX_VALUE
     private var lastParsedMeters: Double = Double.MAX_VALUE
     private var lastTurnSignature: String = ""
 
@@ -95,8 +97,8 @@ class MapsBridgeService : NotificationListenerService() {
                     setBridgeEnabled(this, true)
                     promoteToForeground()
                 }
-                val sampleHeaders = listOf("↰ 150m", "↱ 100m", "↻3 120m", "↑ 180m")
-                val sampleStreets = listOf("Võ Văn Kiệt", "Nguyễn Văn Linh", "Võ Nguyên Giáp", "Lê Lợi")
+                val sampleHeaders = listOf("↱ 200m", "↱ 150m", "↱ 100m", "↻3 50m")
+                val sampleStreets = listOf("Đ. Nguyễn Văn Trỗi", "Đ. Nguyễn Văn Trỗi", "Đ. Nguyễn Văn Trỗi", "Võ Văn Kiệt")
                 val idx = (System.currentTimeMillis() % sampleHeaders.size).toInt()
                 pushNavNotification(sampleHeaders[idx], sampleStreets[idx])
             }
@@ -135,22 +137,27 @@ class MapsBridgeService : NotificationListenerService() {
         val streetName = extractStreetName(rawText)
         val turnSignature = "$directionToken|$streetName"
 
-        val isNewTurnByDistanceJump = distanceMeters > lastParsedMeters + 50.0
+        // Phát hiện ngã rẽ mới: khoảng cách nhảy tăng lên > 40m hoặc đổi hướng/tên đường
+        val isNewTurnByDistanceJump = distanceMeters > lastParsedMeters + 40.0
         val isNewTurnBySignature = turnSignature != lastTurnSignature &&
-                distanceMeters >= THRESHOLD_METERS
+                (distanceMeters > THRESHOLD_METERS || lastTurnSignature.isEmpty())
 
         if (isNewTurnByDistanceJump || isNewTurnBySignature) {
-            hasNotifiedCurrentTurn = false
+            lastNotifiedBucket = Int.MAX_VALUE
         }
 
         lastParsedMeters = distanceMeters
         lastTurnSignature = turnSignature
 
-        if (distanceMeters < THRESHOLD_METERS && !hasNotifiedCurrentTurn) {
-            hasNotifiedCurrentTurn = true
-            val header = "$directionToken ${distanceMeters.toInt()}m"
-            val body = streetName.ifEmpty { "Chuyển hướng" }
-            pushNavNotification(header, body)
+        // Báo mỗi 50m trong phạm vi <= 200m (các nấc: 200m, 150m, 100m, 50m)
+        if (distanceMeters <= THRESHOLD_METERS && distanceMeters > 0.0) {
+            val currentBucket = ceil(distanceMeters / STEP_METERS).toInt() // 4 -> 3 -> 2 -> 1
+            if (currentBucket < lastNotifiedBucket) {
+                lastNotifiedBucket = currentBucket
+                val header = "$directionToken ${distanceMeters.toInt()}m"
+                val body = streetName.ifEmpty { "Chuyển hướng" }
+                pushNavNotification(header, body)
+            }
         }
     }
 
@@ -173,7 +180,8 @@ class MapsBridgeService : NotificationListenerService() {
         val isRoundabout = lower.contains("vòng xoay") ||
                 lower.contains("bùng binh") ||
                 lower.contains("roundabout") ||
-                lower.contains("lối ra")
+                lower.contains("lối ra") ||
+                lower.contains("exit")
 
         if (isRoundabout) {
             val exitNum = parseRoundaboutExitNumber(lower)
@@ -182,10 +190,10 @@ class MapsBridgeService : NotificationListenerService() {
 
         return when {
             lower.contains("quay đầu") || lower.contains("u-turn") -> "↶"
-            lower.contains("chếch sang trái") || lower.contains("slight left") || lower.contains("giữ bên trái") -> "↖"
-            lower.contains("chếch sang phải") || lower.contains("slight right") || lower.contains("giữ bên phải") -> "↗"
-            lower.contains("rẽ trái") || lower.contains("ngoặt trái") || lower.contains("turn left") || lower.contains("bên trái") -> "↰"
-            lower.contains("rẽ phải") || lower.contains("ngoặt phải") || lower.contains("turn right") || lower.contains("bên phải") -> "↱"
+            lower.contains("chếch sang trái") || lower.contains("slight left") || lower.contains("keep left") || lower.contains("giữ bên trái") -> "↖"
+            lower.contains("chếch sang phải") || lower.contains("slight right") || lower.contains("keep right") || lower.contains("giữ bên phải") -> "↗"
+            lower.contains("rẽ trái") || lower.contains("ngoặt trái") || lower.contains("turn left") || lower.contains("sharp left") || lower.contains("bên trái") -> "↰"
+            lower.contains("rẽ phải") || lower.contains("ngoặt phải") || lower.contains("turn right") || lower.contains("sharp right") || lower.contains("bên phải") -> "↱"
             lower.contains("đích") || lower.contains("điểm đến") || lower.contains("destination") -> "⚑"
             else -> "↑"
         }
@@ -209,35 +217,58 @@ class MapsBridgeService : NotificationListenerService() {
         }
     }
 
+    /**
+     * Lọc bỏ toàn bộ ký tự bullet (·, •), số khoảng cách và động từ chỉ hướng cả tiếng Việt lẫn tiếng Anh,
+     * chỉ giữ lại đúng tên con đường.
+     */
     private fun extractStreetName(input: String): String {
         var result = DISTANCE_PATTERN.matcher(input).replaceFirst("")
+
+        // 1. Xóa dấu phân cách và dấu chấm tròn bullet đầu chuỗi (ví dụ: " - · Turn right onto ...")
+        result = result.replace(Regex("^[\\s\\-:;,·•|]+"), "")
+
+        // 2. Xóa các cụm mở đầu tiếng Việt ("nữa thì tới...", "hãy...", "sau đó...")
         result = result.replace(
-            Regex("(?i)^[\\s\\-:,]*(nữa\\s*(thì)?\\s*(tới|đến)?|tới|đến|hãy|sau đó)[\\s\\-:,]*"),
+            Regex("(?i)^(nữa\\s*(thì)?\\s*(tới|đến)?|tới|đến|hãy|sau đó|then)[\\s\\-:;,·•]*"),
+            ""
+        )
+
+        // 3. Xóa cụm vòng xoay / lối ra tiếng Việt & tiếng Anh
+        result = result.replace(
+            Regex("(?i)(?:at\\s+the\\s+|enter\\s+the\\s+|vào\\s+)?(?:vòng xoay|bùng binh|roundabout|traffic circle)[\\s,.-]*"),
             ""
         )
         result = result.replace(
-            Regex("(?i)(?:vào\\s+)?(?:vòng xoay|bùng binh|roundabout)[\\s,.-]*"),
+            Regex("(?i)(?:take\\s+the\\s+|đi theo|chọn|theo)?\\s*(?:lối ra(?:\\s*(?:thứ|số))?\\s*(?:nhất|đầu tiên|hai|nhì|ba|tư|bốn|năm|sáu|bảy|tám|\\d+)|\\d+(?:st|nd|rd|th)\\s*exit)\\s*(?:onto|into|toward|towards|to|vào|để vào|sang|về hướng)?\\s*"),
             ""
         )
+
+        // 4. Xóa động từ chỉ hướng tiếng Việt
         result = result.replace(
-            Regex("(?i)(?:đi theo|chọn|theo)?\\s*(?:lối ra(?:\\s*(?:thứ|số))?\\s*(?:nhất|đầu tiên|hai|nhì|ba|tư|bốn|năm|sáu|bảy|tám|\\d+)|\\d+(?:st|nd|rd|th)\\s*exit)\\s*(?:vào|để vào|sang|về hướng)?\\s*"),
+            Regex("(?i)^(rẽ trái|rẽ phải|ngoặt trái|ngoặt phải|chếch sang trái|chếch sang phải|giữ bên trái|giữ bên phải|quay đầu|đi thẳng|tiếp tục đi thẳng|đi theo hướng)\\s*(?:vào|tại|ở|sang|lên|xuống|theo)?\\s*"),
             ""
         )
+
+        // 5. Xóa động từ chỉ hướng tiếng Anh ("Turn right onto", "Turn left at", "Keep right to stay on", "Head north on"...)
         result = result.replace(
-            Regex("(?i)^(rẽ trái|rẽ phải|ngoặt trái|ngoặt phải|chếch sang trái|chếch sang phải|giữ bên trái|giữ bên phải|quay đầu|đi thẳng|đi theo hướng)\\s*(?:vào|tại|ở|sang|lên|xuống)?\\s*"),
+            Regex("(?i)^(?:sharp\\s+|slight\\s+|make\\s+a\\s+)?(?:turn\\s+left|turn\\s+right|u-turn|keep\\s+left|keep\\s+right|bear\\s+left|bear\\s+right|merge|continue|go\\s+straight|head\\s+(?:north|south|east|west|northeast|northwest|southeast|southwest))\\s*(?:to\\s+stay\\s+on|onto|on|at|into|toward|towards|to)?\\s*"),
             ""
         )
-        if (result.contains(" - ")) {
-            val parts = result.split(" - ").map { it.trim() }.filter { it.isNotEmpty() }
-            if (parts.isNotEmpty()) {
-                result = parts.first()
-            }
+
+        // 6. Nếu chuỗi có nhiều phần ngăn bởi " - " hoặc " · ", lấy phần tên đường đầu tiên
+        val splitParts = result.split(Regex("\\s+(?:-|·|•)\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+        if (splitParts.isNotEmpty()) {
+            result = splitParts.first()
         }
-        return result.replace(Regex("\\s+"), " ").trim().replaceFirstChar { it.uppercase() }
+
+        return result.replace(Regex("^[\\s\\-:;,·•|]+"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .replaceFirstChar { it.uppercase() }
     }
 
     private fun resetTurnState() {
-        hasNotifiedCurrentTurn = false
+        lastNotifiedBucket = Int.MAX_VALUE
         lastParsedMeters = Double.MAX_VALUE
         lastTurnSignature = ""
     }
@@ -256,7 +287,7 @@ class MapsBridgeService : NotificationListenerService() {
         val fgNotif = NotificationCompat.Builder(this, CHANNEL_FG_ID)
             .setSmallIcon(R.drawable.ic_stat_nav)
             .setContentTitle("MiBand6Nav đang bật")
-            .setContentText("Sẵn sàng đẩy chỉ đường dưới 200m")
+            .setContentText("Báo mỗi 50m trong 200m cuối")
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
             .addAction(android.R.drawable.ic_media_pause, "Dừng (Stop)", stopPendingIntent)
@@ -270,7 +301,6 @@ class MapsBridgeService : NotificationListenerService() {
     }
 
     private fun pushNavNotification(header: String, streetBody: String) {
-        // Lưu lại để cập nhật giao diện Live Preview trong MainActivity
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_LAST_HEADER, header)
