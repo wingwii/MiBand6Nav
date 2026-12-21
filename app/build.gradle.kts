@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.gmapsbridge"
+    namespace = "com.example.miband6nav"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.example.gmapsbridge"
+        applicationId = "com.example.miband6nav"
         minSdk = 26
         targetSdk = 34
         versionCode = 1
