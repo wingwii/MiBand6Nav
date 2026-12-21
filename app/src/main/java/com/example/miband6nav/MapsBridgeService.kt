@@ -3,6 +3,8 @@ package com.example.miband6nav
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -21,7 +23,16 @@ class MapsBridgeService : NotificationListenerService() {
         const val ALERT_NOTIF_ID = 8899
         const val FG_NOTIF_ID = 8800
         const val THRESHOLD_METERS = 200.0
+
+        const val PREFS_NAME = "miband6nav_prefs"
+        const val KEY_BRIDGE_ENABLED = "is_bridge_enabled"
+        const val KEY_LAST_HEADER = "last_preview_header"
+        const val KEY_LAST_STREET = "last_preview_street"
+
+        const val ACTION_START_BRIDGE = "com.example.miband6nav.START_BRIDGE"
+        const val ACTION_STOP_BRIDGE = "com.example.miband6nav.STOP_BRIDGE"
         const val ACTION_TEST_NOTIFY = "com.example.miband6nav.TEST_NOTIFY"
+        const val ACTION_PREVIEW_UPDATED = "com.example.miband6nav.PREVIEW_UPDATED"
 
         private val DISTANCE_PATTERN: Pattern = Pattern.compile(
             "(?i)(?:còn\\s*)?(\\d+(?:[.,]\\d+)?)\\s*(mét|met|m|km|ki-lô-mét|kilômét)\\b"
@@ -30,6 +41,18 @@ class MapsBridgeService : NotificationListenerService() {
         private val ROUNDABOUT_EXIT_PATTERN: Pattern = Pattern.compile(
             "(?i)(?:lối ra(?:\\s*(?:thứ|số))?\\s*(nhất|đầu tiên|hai|nhì|ba|tư|bốn|năm|sáu|bảy|tám|\\d+)|(\\d+)(?:st|nd|rd|th)\\s*exit)"
         )
+
+        fun isBridgeEnabled(context: Context): Boolean {
+            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_BRIDGE_ENABLED, true)
+        }
+
+        fun setBridgeEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_BRIDGE_ENABLED, enabled)
+                .apply()
+        }
     }
 
     private var hasNotifiedCurrentTurn: Boolean = false
@@ -43,17 +66,46 @@ class MapsBridgeService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        promoteToForeground()
+        if (isBridgeEnabled(this)) {
+            promoteToForeground()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_TEST_NOTIFY) {
-            pushNavNotification("↻3 120m", "Võ Văn Kiệt")
+        when (intent?.action) {
+            ACTION_START_BRIDGE -> {
+                setBridgeEnabled(this, true)
+                resetTurnState()
+                promoteToForeground()
+            }
+            ACTION_STOP_BRIDGE -> {
+                setBridgeEnabled(this, false)
+                resetTurnState()
+                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.cancel(ALERT_NOTIF_ID)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            }
+            ACTION_TEST_NOTIFY -> {
+                if (!isBridgeEnabled(this)) {
+                    setBridgeEnabled(this, true)
+                    promoteToForeground()
+                }
+                val sampleHeaders = listOf("↰ 150m", "↱ 100m", "↻3 120m", "↑ 180m")
+                val sampleStreets = listOf("Võ Văn Kiệt", "Nguyễn Văn Linh", "Võ Nguyên Giáp", "Lê Lợi")
+                val idx = (System.currentTimeMillis() % sampleHeaders.size).toInt()
+                pushNavNotification(sampleHeaders[idx], sampleStreets[idx])
+            }
         }
         return START_STICKY
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (!isBridgeEnabled(this)) return
         if (sbn?.packageName != GMAPS_PACKAGE) return
         val extras = sbn.notification?.extras ?: return
 
@@ -157,9 +209,6 @@ class MapsBridgeService : NotificationListenerService() {
         }
     }
 
-    /**
-     * Lọc lấy duy nhất tên con đường / điểm đến, cắt bỏ toàn bộ từ nối chỉ dẫn.
-     */
     private fun extractStreetName(input: String): String {
         var result = DISTANCE_PATTERN.matcher(input).replaceFirst("")
         result = result.replace(
@@ -194,12 +243,23 @@ class MapsBridgeService : NotificationListenerService() {
     }
 
     private fun promoteToForeground() {
+        val stopIntent = Intent(this, MapsBridgeService::class.java).apply {
+            action = ACTION_STOP_BRIDGE
+        }
+        val stopPendingIntent = PendingIntent.getService(
+            this,
+            0,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val fgNotif = NotificationCompat.Builder(this, CHANNEL_FG_ID)
             .setSmallIcon(R.drawable.ic_stat_nav)
-            .setContentTitle("MiBand6Nav")
-            .setContentText("Đang chạy nền")
+            .setContentTitle("MiBand6Nav đang bật")
+            .setContentText("Sẵn sàng đẩy chỉ đường dưới 200m")
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
+            .addAction(android.R.drawable.ic_media_pause, "Dừng (Stop)", stopPendingIntent)
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -210,6 +270,14 @@ class MapsBridgeService : NotificationListenerService() {
     }
 
     private fun pushNavNotification(header: String, streetBody: String) {
+        // Lưu lại để cập nhật giao diện Live Preview trong MainActivity
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LAST_HEADER, header)
+            .putString(KEY_LAST_STREET, streetBody)
+            .apply()
+        sendBroadcast(Intent(ACTION_PREVIEW_UPDATED).setPackage(packageName))
+
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.cancel(ALERT_NOTIF_ID)
 
