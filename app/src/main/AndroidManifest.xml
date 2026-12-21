@@ -9,8 +9,9 @@
 
     <application
         android:allowBackup="true"
-        android:icon="@android:drawable/ic_dialog_map"
-        android:label="Maps Text Bridge"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="MiBand6Nav"
         android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
 
         <activity
@@ -24,7 +25,7 @@
 
         <service
             android:name=".MapsBridgeService"
-            android:label="Maps Bridge Listener"
+            android:label="MiBand6Nav Listener"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
             android:foregroundServiceType="specialUse"
             android:exported="true">
