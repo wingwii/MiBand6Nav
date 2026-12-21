@@ -34,7 +34,7 @@ class MapsBridgeService : NotificationListenerService() {
 
     private var hasNotifiedCurrentTurn: Boolean = false
     private var lastParsedMeters: Double = Double.MAX_VALUE
-    private var lastDirectionToken: String = ""
+    private var lastTurnSignature: String = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -48,8 +48,7 @@ class MapsBridgeService : NotificationListenerService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_TEST_NOTIFY) {
-            // Test hiển thị siêu gọn: chỉ icon vòng xoay + lối ra 3 và số mét
-            pushIconOnlyNotification("↻3", "120m")
+            pushNavNotification("↻3 120m", "Võ Văn Kiệt")
         }
         return START_STICKY
     }
@@ -81,23 +80,25 @@ class MapsBridgeService : NotificationListenerService() {
     private fun processNavigationText(rawText: String) {
         val distanceMeters = parseDistanceInMeters(rawText) ?: return
         val directionToken = buildDirectionToken(rawText)
+        val streetName = extractStreetName(rawText)
+        val turnSignature = "$directionToken|$streetName"
 
-        // Reset cờ khi sang ngã rẽ mới (khoảng cách nhảy lên hoặc hướng rẽ đổi ở tầm >= 200m)
         val isNewTurnByDistanceJump = distanceMeters > lastParsedMeters + 50.0
-        val isNewTurnByDirectionChange = directionToken != lastDirectionToken &&
+        val isNewTurnBySignature = turnSignature != lastTurnSignature &&
                 distanceMeters >= THRESHOLD_METERS
 
-        if (isNewTurnByDistanceJump || isNewTurnByDirectionChange) {
+        if (isNewTurnByDistanceJump || isNewTurnBySignature) {
             hasNotifiedCurrentTurn = false
         }
 
         lastParsedMeters = distanceMeters
-        lastDirectionToken = directionToken
+        lastTurnSignature = turnSignature
 
         if (distanceMeters < THRESHOLD_METERS && !hasNotifiedCurrentTurn) {
             hasNotifiedCurrentTurn = true
-            val distText = "${distanceMeters.toInt()}m"
-            pushIconOnlyNotification(directionToken, distText)
+            val header = "$directionToken ${distanceMeters.toInt()}m"
+            val body = streetName.ifEmpty { "Chuyển hướng" }
+            pushNavNotification(header, body)
         }
     }
 
@@ -115,16 +116,6 @@ class MapsBridgeService : NotificationListenerService() {
         }
     }
 
-    /**
-     * Chỉ trả về đúng ký hiệu hướng rẽ (và số lối ra nếu là vòng xoay):
-     * - Rẽ trái: ↰
-     * - Rẽ phải: ↱
-     * - Chếch trái: ↖ | Chếch phải: ↗
-     * - Quay đầu: ↶
-     * - Vòng xoay lối ra 3: ↻3
-     * - Đi thẳng: ↑
-     * - Đích đến: ⚑
-     */
     private fun buildDirectionToken(input: String): String {
         val lower = input.lowercase()
         val isRoundabout = lower.contains("vòng xoay") ||
@@ -166,17 +157,47 @@ class MapsBridgeService : NotificationListenerService() {
         }
     }
 
+    /**
+     * Lọc lấy duy nhất tên con đường / điểm đến, cắt bỏ toàn bộ từ nối chỉ dẫn.
+     */
+    private fun extractStreetName(input: String): String {
+        var result = DISTANCE_PATTERN.matcher(input).replaceFirst("")
+        result = result.replace(
+            Regex("(?i)^[\\s\\-:,]*(nữa\\s*(thì)?\\s*(tới|đến)?|tới|đến|hãy|sau đó)[\\s\\-:,]*"),
+            ""
+        )
+        result = result.replace(
+            Regex("(?i)(?:vào\\s+)?(?:vòng xoay|bùng binh|roundabout)[\\s,.-]*"),
+            ""
+        )
+        result = result.replace(
+            Regex("(?i)(?:đi theo|chọn|theo)?\\s*(?:lối ra(?:\\s*(?:thứ|số))?\\s*(?:nhất|đầu tiên|hai|nhì|ba|tư|bốn|năm|sáu|bảy|tám|\\d+)|\\d+(?:st|nd|rd|th)\\s*exit)\\s*(?:vào|để vào|sang|về hướng)?\\s*"),
+            ""
+        )
+        result = result.replace(
+            Regex("(?i)^(rẽ trái|rẽ phải|ngoặt trái|ngoặt phải|chếch sang trái|chếch sang phải|giữ bên trái|giữ bên phải|quay đầu|đi thẳng|đi theo hướng)\\s*(?:vào|tại|ở|sang|lên|xuống)?\\s*"),
+            ""
+        )
+        if (result.contains(" - ")) {
+            val parts = result.split(" - ").map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.isNotEmpty()) {
+                result = parts.first()
+            }
+        }
+        return result.replace(Regex("\\s+"), " ").trim().replaceFirstChar { it.uppercase() }
+    }
+
     private fun resetTurnState() {
         hasNotifiedCurrentTurn = false
         lastParsedMeters = Double.MAX_VALUE
-        lastDirectionToken = ""
+        lastTurnSignature = ""
     }
 
     private fun promoteToForeground() {
         val fgNotif = NotificationCompat.Builder(this, CHANNEL_FG_ID)
             .setSmallIcon(R.drawable.ic_stat_nav)
             .setContentTitle("MiBand6Nav")
-            .setContentText("Sẵn sàng")
+            .setContentText("Đang chạy nền")
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
             .build()
@@ -188,19 +209,14 @@ class MapsBridgeService : NotificationListenerService() {
         }
     }
 
-    /**
-     * Xuất thông báo siêu gọn lên Mi Band 6:
-     * - Dòng tiêu đề: Icon hướng rẽ (kèm số lối ra nếu vào vòng xoay), ví dụ: "↰" hoặc "↻3"
-     * - Dòng nội dung: Khoảng cách, ví dụ: "150m"
-     */
-    private fun pushIconOnlyNotification(iconToken: String, distanceText: String) {
+    private fun pushNavNotification(header: String, streetBody: String) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.cancel(ALERT_NOTIF_ID)
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ALERT_ID)
             .setSmallIcon(R.drawable.ic_stat_nav)
-            .setContentTitle(iconToken)
-            .setContentText(distanceText)
+            .setContentTitle(header)
+            .setContentText(streetBody)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setOngoing(false)
